@@ -3,7 +3,7 @@
 // Default Media Receiver, so nothing changes on the sender side.
 
 const NAMESPACE = "urn:x-cast:com.videocast";
-const RECEIVER_VERSION = "28";
+const RECEIVER_VERSION = "29";
 const STATS_EVERY_MS = 10000;
 
 const context = cast.framework.CastReceiverContext.getInstance();
@@ -34,6 +34,36 @@ playback.initialBandwidth = 8000000;
 
 const options = new cast.framework.CastReceiverOptions();
 options.playbackConfig = playback;
+
+// How far Shaka buffers a converted film, sent by VideoCast with each load (ReceiverBuffer.swift: a memory budget
+// turned into seconds for the film's bitrate). Shaka's own 10 s ahead ran out on a slower Wi-Fi minute, and the
+// film stopped for a moment at every segment (2026-11-28). If the browser refuses a segment, Shaka lowers the
+// goal by itself.
+let bufferGoal = null;
+player.setMediaPlaybackInfoHandler((request, config) => {
+  const custom = request.media && request.media.customData;
+  const ahead = custom && typeof custom.bufferAhead === "number" ? custom.bufferAhead : null;
+  const behind = custom && typeof custom.bufferBehind === "number" ? custom.bufferBehind : null;
+  bufferGoal = ahead;
+  if (ahead !== null) {
+    config.shakaConfig = Object.assign({}, config.shakaConfig, {
+      streaming: Object.assign({}, config.shakaConfig && config.shakaConfig.streaming,
+        { bufferingGoal: ahead }, behind !== null ? { bufferBehind: behind } : {}),
+    });
+  }
+  return config;
+});
+
+// Seconds of the film buffered past the playhead, for the stats.
+function bufferedAhead() {
+  const ranges = video.buffered;
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) <= video.currentTime + 0.1 && ranges.end(i) >= video.currentTime) {
+      return Math.round((ranges.end(i) - video.currentTime) * 10) / 10;
+    }
+  }
+  return 0;
+}
 options.customNamespaces = { [NAMESPACE]: cast.framework.system.MessageType.JSON };
 options.disableIdleTimeout = false;
 options.maxInactivity = 3600;
@@ -107,6 +137,8 @@ function snapshot() {
     width: stats.width,
     height: stats.height,
     bandwidth: stats.estimatedBandwidth,
+    bufferedAhead: bufferedAhead(),
+    bufferGoal,
     avProbe,
     avOffsetMs: avOffsetMs(),
   };
