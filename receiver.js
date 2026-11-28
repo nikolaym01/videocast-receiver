@@ -3,7 +3,7 @@
 // Default Media Receiver, so nothing changes on the sender side.
 
 const NAMESPACE = "urn:x-cast:com.videocast";
-const RECEIVER_VERSION = "29";
+const RECEIVER_VERSION = "30";
 const STATS_EVERY_MS = 10000;
 
 const context = cast.framework.CastReceiverContext.getInstance();
@@ -64,6 +64,33 @@ function bufferedAhead() {
   }
   return 0;
 }
+
+// All buffered ranges, "start-end" joined by commas, for the stats: after a seek the TV once fetched 84 s of
+// segments in 45 s and still showed nothing buffered at the playhead (2026-11-29), so where the data went
+// matters.
+function bufferedRanges() {
+  const ranges = video.buffered, parts = [];
+  for (let i = 0; i < ranges.length; i++) parts.push(ranges.start(i).toFixed(2) + "-" + ranges.end(i).toFixed(2));
+  return parts.join(",");
+}
+
+// A stall after a seek with data buffered just past the playhead: jump to it. Twice a seek on skipping the
+// intro waited 29 and 46 s with the segments already fetched (2026-11-28/29); this unsticks a small gap at
+// the playhead and reports what it saw either way.
+let stalledSince = 0, rescued = false;
+setInterval(() => {
+  if (player.getPlayerState() !== cast.framework.messages.PlayerState.BUFFERING) { stalledSince = 0; rescued = false; return; }
+  if (!stalledSince) { stalledSince = Date.now(); return; }
+  if (rescued || Date.now() - stalledSince < 8000) return;
+  rescued = true;
+  const now = video.currentTime, ranges = video.buffered;
+  let next = null;
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) > now && ranges.start(i) - now < 3 && ranges.end(i) - ranges.start(i) > 1) { next = ranges.start(i); break; }
+  }
+  report("event", { event: "STALL", at: now, ranges: bufferedRanges(), jumpTo: next });
+  if (next !== null) video.currentTime = next + 0.05;
+}, 1000);
 options.customNamespaces = { [NAMESPACE]: cast.framework.system.MessageType.JSON };
 options.disableIdleTimeout = false;
 options.maxInactivity = 3600;
@@ -138,6 +165,7 @@ function snapshot() {
     height: stats.height,
     bandwidth: stats.estimatedBandwidth,
     bufferedAhead: bufferedAhead(),
+    bufferedRanges: bufferedRanges(),
     bufferGoal,
     avProbe,
     avOffsetMs: avOffsetMs(),
