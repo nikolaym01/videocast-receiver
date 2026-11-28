@@ -3,7 +3,7 @@
 // Default Media Receiver, so nothing changes on the sender side.
 
 const NAMESPACE = "urn:x-cast:com.videocast";
-const RECEIVER_VERSION = "27";
+const RECEIVER_VERSION = "28";
 const STATS_EVERY_MS = 10000;
 
 const context = cast.framework.CastReceiverContext.getInstance();
@@ -692,9 +692,17 @@ player.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (request)
   // stream comes.
   showingPicture = Boolean(request.media && /^image\//.test(request.media.contentType || ""));
   if (showingPicture) startPaused = false;
+  else clearPicture();
   showLoading(title, request.currentTime || 0, showingPicture ? "Preparing…" : null);
   return request;
 });
+
+// CAF shows a picture as the background of our <video> and leaves it there when the film replaces it: a 4:3
+// film then had VideoCast's still frame in its side bars (2026-11-28). Gone with every film's load.
+function clearPicture() {
+  if (video.style.backgroundImage) video.style.backgroundImage = "";
+}
+player.addEventListener(Event.PLAYER_LOAD_COMPLETE, () => { if (!showingPicture) clearPicture(); });
 
 // MARK: Commands from the Mac
 
