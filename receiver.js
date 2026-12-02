@@ -3,7 +3,7 @@
 // Default Media Receiver, so nothing changes on the sender side.
 
 const NAMESPACE = "urn:x-cast:com.videocast";
-const RECEIVER_VERSION = "30";
+const RECEIVER_VERSION = "31";
 const STATS_EVERY_MS = 10000;
 
 const context = cast.framework.CastReceiverContext.getInstance();
@@ -363,6 +363,7 @@ seekTrack.prepend(seekMarks);
 let thumbnails = null;
 let filmTitle = "";
 let chapters = [];      // chapter starts in seconds, from VideoCast
+let chapterTitles = []; // their names by the same index, "" where the file has none
 let introStart = null;
 let introEnd = null;
 let frameTime = null;   // the film time of the frame on screen
@@ -384,12 +385,12 @@ function filmDuration() {
   return (media && media.duration) || null;
 }
 
-/** "Chapter 3 of 12" for a time, when the film has chapters. */
+/** The chapter's name for a time, or "Chapter 3 of 12" when the file doesn't name it; "" without chapters. */
 function chapterLabel(time) {
   if (chapters.length < 2) return "";
   let index = 0;
   chapters.forEach((start, i) => { if (start <= time + 0.5) index = i; });
-  return `Chapter ${index + 1} of ${chapters.length}`;
+  return chapterTitles[index] || `Chapter ${index + 1} of ${chapters.length}`;
 }
 
 /** The intro as a band and the chapters as ticks, drawn once per film. */
@@ -742,6 +743,8 @@ player.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (request)
   introEnd = custom && typeof custom.introEnd === "number" ? custom.introEnd : null;
   introStart = custom && typeof custom.introStart === "number" ? custom.introStart : null;
   chapters = custom && Array.isArray(custom.chapters) ? custom.chapters.filter((t) => typeof t === "number") : [];
+  chapterTitles = custom && Array.isArray(custom.chapterTitles) && custom.chapterTitles.length === chapters.length
+    ? custom.chapterTitles.map((t) => (typeof t === "string" ? t : "")) : [];
   pausedAt = 0;
   startPaused = (request.currentTime || 0) > 1 && request.autoplay !== false;
   if (startPaused) request.autoplay = false;

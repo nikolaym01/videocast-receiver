@@ -221,6 +221,10 @@ html, body {
   font-size: 26px;
   color: #eee;
   text-shadow: 0 1px 4px #000;
+  /* A long chapter name stays on one line. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #seek-track {
