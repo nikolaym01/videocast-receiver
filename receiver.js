@@ -3,7 +3,7 @@
 // Default Media Receiver, so nothing changes on the sender side.
 
 const NAMESPACE = "urn:x-cast:com.videocast";
-const RECEIVER_VERSION = "31";
+const RECEIVER_VERSION = "32";
 const STATS_EVERY_MS = 10000;
 
 const context = cast.framework.CastReceiverContext.getInstance();
@@ -72,6 +72,63 @@ function bufferedRanges() {
   const ranges = video.buffered, parts = [];
   for (let i = 0; i < ranges.length; i++) parts.push(ranges.start(i).toFixed(2) + "-" + ranges.end(i).toFixed(2));
   return parts.join(",");
+}
+
+// MARK: What the player hands to the browser
+// Every piece Shaka appends to the sound's and the picture's buffers, and every one the browser refuses or
+// removes, reported to the Mac as it happens (receiver 32). On 2026-12-06 the sound jumped back ~9 s and again
+// ~10 s in a fast scene of Companion while the buffer stopped growing (51:10, owner's recording), and the stats
+// had seen neither the refusal nor the two buffers apart.
+let sourceBuffers = [];
+let sourceOf = null;
+
+function rangesOf(buffer) {
+  try {
+    const ranges = buffer.buffered, parts = [];
+    for (let i = 0; i < ranges.length; i++) parts.push(ranges.start(i).toFixed(2) + "-" + ranges.end(i).toFixed(2));
+    return parts.join(",");
+  } catch (error) {
+    return "gone";
+  }
+}
+
+/** "audio" / "video" buffered ranges, for the stats. */
+function rangesByKind() {
+  const result = {};
+  for (const { kind, buffer } of sourceBuffers) result[kind + "Ranges"] = rangesOf(buffer);
+  return result;
+}
+
+try {
+  const addSourceBuffer = MediaSource.prototype.addSourceBuffer;
+  MediaSource.prototype.addSourceBuffer = function (mime) {
+    const buffer = addSourceBuffer.call(this, mime);
+    if (sourceOf !== this) { sourceOf = this; sourceBuffers = []; }
+    const kind = mime.startsWith("audio") ? "audio" : mime.startsWith("video") ? "video" : mime;
+    sourceBuffers.push({ kind, buffer });
+    report("event", { event: "SOURCE_BUFFER", kind, mime });
+    const append = buffer.appendBuffer, remove = buffer.remove;
+    buffer.appendBuffer = function (data) {
+      const bytes = data ? data.byteLength : 0, before = rangesOf(buffer), offset = buffer.timestampOffset;
+      try {
+        append.call(buffer, data);
+      } catch (error) {
+        report("event", { event: "APPEND_REFUSED", kind, bytes, error: error.name, before, position: video.currentTime });
+        throw error;
+      }
+      buffer.addEventListener("updateend", () => {
+        report("event", { event: "APPENDED", kind, bytes, offset, before, after: rangesOf(buffer), position: video.currentTime });
+      }, { once: true });
+    };
+    buffer.remove = function (start, end) {
+      report("event", { event: "REMOVE", kind, start, end, before: rangesOf(buffer), position: video.currentTime });
+      return remove.call(buffer, start, end);
+    };
+    buffer.addEventListener("error", () => report("event", { event: "APPEND_ERROR", kind, position: video.currentTime }));
+    return buffer;
+  };
+} catch (error) {
+  // Without the hooks the receiver works as before.
 }
 
 // A stall after a seek with data buffered just past the playhead: jump to it. Twice a seek on skipping the
@@ -166,6 +223,7 @@ function snapshot() {
     bandwidth: stats.estimatedBandwidth,
     bufferedAhead: bufferedAhead(),
     bufferedRanges: bufferedRanges(),
+    ...rangesByKind(),
     bufferGoal,
     avProbe,
     avOffsetMs: avOffsetMs(),
