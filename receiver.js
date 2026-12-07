@@ -53,7 +53,7 @@ player.setMediaPlaybackInfoHandler((request, config) => {
   const shaka = config.shakaConfig || {};
   const manifest = shaka.manifest || {};
   config.shakaConfig = Object.assign({}, shaka, {
-    manifest: Object.assign({}, manifest, { hls: Object.assign({}, manifest.hls, { sequenceMode: false }) }),
+    manifest: Object.assign({}, manifest, { hls: Object.assign({}, manifest.hls, { sequenceMode: true }) }),
   });
   if (ahead !== null) {
     config.shakaConfig.streaming = Object.assign({}, shaka.streaming,
@@ -107,6 +107,7 @@ function rangesByKind() {
   return result;
 }
 
+let fakeQuotaCount = 0;
 try {
   const addSourceBuffer = MediaSource.prototype.addSourceBuffer;
   MediaSource.prototype.addSourceBuffer = function (mime) {
@@ -119,6 +120,8 @@ try {
     buffer.appendBuffer = function (data) {
       const bytes = data ? data.byteLength : 0, before = rangesOf(buffer), offset = buffer.timestampOffset;
       try {
+        // TEMPORARY test (receiver 34): refuse the 8th video append once, as the Chromecast did for memory.
+        if (kind === "video" && ++fakeQuotaCount === 8) throw new DOMException("test refusal", "QuotaExceededError");
         append.call(buffer, data);
       } catch (error) {
         report("event", { event: "APPEND_REFUSED", kind, bytes, error: error.name, before, position: video.currentTime });
