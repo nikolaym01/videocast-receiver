@@ -39,17 +39,25 @@ options.playbackConfig = playback;
 // turned into seconds for the film's bitrate). Shaka's own 10 s ahead ran out on a slower Wi-Fi minute, and the
 // film stopped for a moment at every segment (2026-11-28). If the browser refuses a segment, Shaka lowers the
 // goal by itself.
+//
+// Segments go into the buffers by their own timestamps, not one after another (Shaka's HLS default is sequence
+// mode). When the browser refused the video half of a muxed segment for memory, Shaka appended the whole segment
+// again, and in sequence mode the repeated audio was laid after itself: the sound played twice, then lagged 9 s
+// behind the picture (Companion 51:10, 2026-12-06, receiver 32 logs). By timestamps the repeat overwrites itself.
 let bufferGoal = null;
 player.setMediaPlaybackInfoHandler((request, config) => {
   const custom = request.media && request.media.customData;
   const ahead = custom && typeof custom.bufferAhead === "number" ? custom.bufferAhead : null;
   const behind = custom && typeof custom.bufferBehind === "number" ? custom.bufferBehind : null;
   bufferGoal = ahead;
+  const shaka = config.shakaConfig || {};
+  const manifest = shaka.manifest || {};
+  config.shakaConfig = Object.assign({}, shaka, {
+    manifest: Object.assign({}, manifest, { hls: Object.assign({}, manifest.hls, { sequenceMode: false }) }),
+  });
   if (ahead !== null) {
-    config.shakaConfig = Object.assign({}, config.shakaConfig, {
-      streaming: Object.assign({}, config.shakaConfig && config.shakaConfig.streaming,
-        { bufferingGoal: ahead }, behind !== null ? { bufferBehind: behind } : {}),
-    });
+    config.shakaConfig.streaming = Object.assign({}, shaka.streaming,
+      { bufferingGoal: ahead }, behind !== null ? { bufferBehind: behind } : {});
   }
   return config;
 });
