@@ -3,7 +3,7 @@
 // Default Media Receiver, so nothing changes on the sender side.
 
 const NAMESPACE = "urn:x-cast:com.videocast";
-const RECEIVER_VERSION = "32";
+const RECEIVER_VERSION = "35";
 const STATS_EVERY_MS = 10000;
 
 const context = cast.framework.CastReceiverContext.getInstance();
@@ -53,7 +53,7 @@ player.setMediaPlaybackInfoHandler((request, config) => {
   const shaka = config.shakaConfig || {};
   const manifest = shaka.manifest || {};
   config.shakaConfig = Object.assign({}, shaka, {
-    manifest: Object.assign({}, manifest, { hls: Object.assign({}, manifest.hls, { sequenceMode: true }) }),
+    manifest: Object.assign({}, manifest, { hls: Object.assign({}, manifest.hls, { sequenceMode: false }) }),
   });
   if (ahead !== null) {
     config.shakaConfig.streaming = Object.assign({}, shaka.streaming,
@@ -120,7 +120,7 @@ try {
     buffer.appendBuffer = function (data) {
       const bytes = data ? data.byteLength : 0, before = rangesOf(buffer), offset = buffer.timestampOffset;
       try {
-        // TEMPORARY test (receiver 34): refuse the 8th video append once, as the Chromecast did for memory.
+        // TEMPORARY test (receivers 34-35): refuse the 8th video append once, as the Chromecast did for memory.
         if (kind === "video" && ++fakeQuotaCount === 8) throw new DOMException("test refusal", "QuotaExceededError");
         append.call(buffer, data);
       } catch (error) {
