@@ -3,7 +3,7 @@
 // Default Media Receiver, so nothing changes on the sender side.
 
 const NAMESPACE = "urn:x-cast:com.videocast";
-const RECEIVER_VERSION = "35";
+const RECEIVER_VERSION = "36";
 const STATS_EVERY_MS = 10000;
 
 const context = cast.framework.CastReceiverContext.getInstance();
@@ -107,7 +107,6 @@ function rangesByKind() {
   return result;
 }
 
-let fakeQuotaCount = 0;
 try {
   const addSourceBuffer = MediaSource.prototype.addSourceBuffer;
   MediaSource.prototype.addSourceBuffer = function (mime) {
@@ -120,8 +119,6 @@ try {
     buffer.appendBuffer = function (data) {
       const bytes = data ? data.byteLength : 0, before = rangesOf(buffer), offset = buffer.timestampOffset;
       try {
-        // TEMPORARY test (receivers 34-35): refuse the 8th video append once, as the Chromecast did for memory.
-        if (kind === "video" && ++fakeQuotaCount === 8) throw new DOMException("test refusal", "QuotaExceededError");
         append.call(buffer, data);
       } catch (error) {
         report("event", { event: "APPEND_REFUSED", kind, bytes, error: error.name, before, position: video.currentTime });
