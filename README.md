@@ -8,8 +8,8 @@ of its own, so nothing of Google's player is drawn, with:
 - its own screens: home, loading (a dimmed frame from where the film starts), a timeline for pause, seeking and
   fast-forward (hold ‖ on the TV's remote) with the intro and chapters marked, a quiet buffering spinner, a
   one-line error;
-- prompts the TV's remote answers with ▶ (Skip intro, Next episode), and a few seconds replayed after a long
-  pause;
+- prompts the TV's remote answers with ▶ (Skip intro, Next episode); without a prompt, ▶ during an episode first
+  offers the next one and a second press takes it; and a few seconds replayed after a long pause;
 - diagnostics sent back to VideoCast on `urn:x-cast:com.videocast` (position, dropped frames, buffering
   time, player events, what the device can play), and an on-screen debug log VideoCast can switch on.
 
