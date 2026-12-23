@@ -3,7 +3,7 @@
 // Default Media Receiver, so nothing changes on the sender side.
 
 const NAMESPACE = "urn:x-cast:com.videocast";
-const RECEIVER_VERSION = "36";
+const RECEIVER_VERSION = "37";
 const STATS_EVERY_MS = 10000;
 
 const context = cast.framework.CastReceiverContext.getInstance();
@@ -305,14 +305,21 @@ for (const kind of ["keydown", "keyup"]) {
 // MARK: ▶ on the TV remote while playing
 
 // The TV's remote reaches us only with ▶ ‖ ■ (HDMI-CEC). ▶ while already playing means "go on": do what the
-// prompt on screen says, or, without a prompt, let VideoCast play the next episode. Holding the button repeats
-// it every ~0.3 s, so presses within 1.5 s count once. On pause, ▶ resumes as usual.
+// prompt on screen says. Without a prompt VideoCast only offers the next episode for a few seconds, if there is
+// one, and a second ▶ takes it (the owner, 2026-12-23: a single ▶ mid-episode threw the episode away). Holding
+// the button repeats it every ~0.3 s: those count as one press. On pause, ▶ resumes as usual.
 const prompt = document.getElementById("prompt");
+const HELD_REPEAT_MS = 500;
 let promptAction = null;
+let promptTimer = null;
 let lastGoOn = 0;
+let lastPress = 0;
 
-/** A prompt with an action shows the remote's ▶ as its key; one without (e.g. a note) is plain text. */
-function showPrompt(text, action) {
+/** A prompt with an action shows the remote's ▶ as its key; one without (e.g. a note) is plain text. With
+ * `seconds` it goes by itself. */
+function showPrompt(text, action, seconds) {
+  clearTimeout(promptTimer);
+  if (text && seconds > 0) promptTimer = setTimeout(() => showPrompt(null), seconds * 1000);
   promptAction = text ? action || null : null;
   prompt.replaceChildren();
   if (text) {
@@ -390,18 +397,25 @@ function pickedUp() {
 player.addEventListener(Event.SEEKED, () => pickedUp());
 
 player.setMessageInterceptor(cast.framework.messages.MessageType.PLAY, (request) => {
+  const States = cast.framework.messages.PlayerState;
   const state = player.getPlayerState();
-  if (state === cast.framework.messages.PlayerState.PAUSED && pickUp()) return null;
-  if (state !== cast.framework.messages.PlayerState.PLAYING) return request;
+  const now = Date.now();
+  const held = now - lastPress < HELD_REPEAT_MS;
+  lastPress = now;
+  if (state === States.PAUSED) {
+    // Another ▶ while the step back seeks would play into the seek (see `pickUp`); it plays by itself after it.
+    if (pickUpTimer || pickUp()) return null;
+  }
+  if (state !== States.PLAYING) return request;
   // VideoCast's own ▶ (an agent's resume, the panel) while playing does nothing: only the remote's means "go on"
   // (code review, 2026-11-18: an agent's resume skipped the intro or went to the next episode).
   if (request.customData && request.customData.from === "videocast") return null;
-  const now = Date.now();
-  if (now - lastGoOn > 1500) {
-    report("remote", { action: promptAction || "next", prompted: Boolean(promptAction) });
+  if (held || now - lastGoOn < 1500) return null;
+  report("remote", { action: promptAction || "next", prompted: Boolean(promptAction) });
+  if (promptAction) {
+    lastGoOn = now;
     showPrompt(null);
   }
-  lastGoOn = now;
   return null;
 });
 
@@ -774,29 +788,38 @@ player.addEventListener(Event.PLAYER_LOAD_COMPLETE, () => {
 // ends it as well.
 player.addEventListener(Event.MEDIA_FINISHED, (event) => {
   const reason = event && event.endedReason;
-  if (reason === "ERROR") return showError("finished with an error");
+  if (reason === "ERROR") return failed("finished with an error");
   if (reason && reason !== "END_OF_STREAM") return;
   showHome();
 });
 // CAF reports errors it recovers from too (a segment fetched again): only one that leaves nothing playing counts.
 // Tied to the load it came in: an error of the outgoing media (replaced by the stream or the next episode) must
-// not stop the new one; nor counts the interruption itself, or VideoCast's still picture.
+// not stop the new one; nor counts the interruption itself, or VideoCast's still picture. The outgoing one can
+// fail even seconds into the new load, while CAF still retries its segments and the player is idle (2026-12-23:
+// ⏮ ⏮ to an episode still loading, "Can't play this file" over a good film, which then stayed paused). So a load
+// not finished yet gets longer to show that it plays.
 let loadGeneration = 0;
-player.addEventListener(Event.ERROR, (event) => {
-  const Codes = cast.framework.events.DetailedErrorCode || {};
-  const code = event && event.detailedErrorCode;
-  if (code !== undefined && (code === Codes.LOAD_INTERRUPTED || code === Codes.LOAD_CANCELLED)) return;
+let loadCompleted = false;
+player.addEventListener(Event.PLAYER_LOAD_COMPLETE, () => { loadCompleted = true; });
+function failed(why) {
   const generation = loadGeneration;
   setTimeout(() => {
     if (generation !== loadGeneration || showingPicture) return;
     // The loading screen was up (a load that failed) or a film was on (it failed while playing).
     if (player.getPlayerState() === cast.framework.messages.PlayerState.IDLE && (loading || idle.classList.contains("mode-loading") || player.getMediaInformation())) {
-      showError("error, player idle");
+      showError(why);
     }
-  }, 1000);
+  }, loadCompleted ? 1000 : 5000);
+}
+player.addEventListener(Event.ERROR, (event) => {
+  const Codes = cast.framework.events.DetailedErrorCode || {};
+  const code = event && event.detailedErrorCode;
+  if (code !== undefined && (code === Codes.LOAD_INTERRUPTED || code === Codes.LOAD_CANCELLED)) return;
+  failed("error, player idle");
 });
 player.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (request) => {
   loadGeneration += 1;
+  loadCompleted = false;
   clearLoadTimers();
   // The screen of an earlier load (VideoCast's still picture) waits for this one's PLAYER_LOAD_COMPLETE: until
   // then CAF's clock jumping to the start point would read as the film moving.
@@ -845,8 +868,8 @@ context.addCustomMessageListener(NAMESPACE, (message) => {
       report("debug", { on: Boolean(data.on) });
       break;
     case "prompt":
-      // E.g. {text: "Next episode — press ▶", action: "next"}; no text hides it.
-      showPrompt(data.text, data.action);
+      // E.g. {text: "Next episode", action: "next", seconds: 5}; no text hides it, no seconds keeps it.
+      showPrompt(data.text, data.action, data.seconds);
       break;
     case "ping":
       report("pong", { version: RECEIVER_VERSION, ...snapshot() });
